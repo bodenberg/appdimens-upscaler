@@ -1,0 +1,13 @@
+[package]
+name = "language-bench"
+description = "Compares Rust, C and assembly on the hot loops. Linux x86-64; needs a C compiler and NASM."
+version = "0.0.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+
+[profile.release]
+opt-level = 3
+codegen-units = 1

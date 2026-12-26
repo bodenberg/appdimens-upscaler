@@ -167,6 +167,39 @@ impl Axis {
         }
         Axis { first, weights, taps, identity: false }
     }
+
+    /// One axis that does the work of `self` followed by `next`.
+    pub fn then(&self, next: &Axis) -> Axis {
+        let row = |axis: &Axis, i: usize| {
+            let w = &axis.weights[i * axis.taps..][..axis.taps];
+            let used = w.iter().rposition(|v| *v != 0.0).map_or(1, |p| p + 1);
+            (axis.first[i], w[..used].to_vec())
+        };
+        let mut first = Vec::with_capacity(next.first.len());
+        let mut rows = Vec::with_capacity(next.first.len());
+        for i in 0..next.first.len() {
+            let (start, outer) = row(next, i);
+            let inner: Vec<_> = (start..start + outer.len()).map(|j| row(self, j)).collect();
+            let lo = inner.iter().map(|(f, _)| *f).min().unwrap_or(0);
+            let hi = inner.iter().map(|(f, w)| f + w.len()).max().unwrap_or(lo + 1);
+            let mut sum = vec![0.0f64; hi - lo];
+            for ((f, w), k) in inner.iter().zip(&outer) {
+                for (s, w) in sum[f - lo..].iter_mut().zip(w) {
+                    *s += f64::from(*w) * f64::from(*k);
+                }
+            }
+            first.push(lo);
+            rows.push(sum);
+        }
+        let taps = rows.iter().map(Vec::len).max().unwrap_or(1);
+        let mut weights = vec![0.0; taps * rows.len()];
+        for (row, out) in rows.iter().zip(weights.chunks_exact_mut(taps)) {
+            for (w, o) in row.iter().zip(out) {
+                *o = *w as f32;
+            }
+        }
+        Axis { first, weights, taps, identity: false }
+    }
 }
 
 #[cfg(test)]

@@ -155,3 +155,39 @@ fn store_u16_body(src: &[f32], max: f32, out: &mut [u16]) {
         *o = (s * max + 0.5).clamp(0.0, max) as i32 as u16;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The dispatched version (AVX2 where there is one) against the portable one.
+    #[test]
+    fn every_version_returns_the_same_bits() {
+        let value = |i: usize| ((i * 7919 + i / 3) % 1009) as f32 / 700.0 - 0.2;
+        let ring: Vec<f32> = (0..9 * 1003).map(value).collect();
+        let rows: Vec<usize> = (0..9).map(|k| (k * 5 % 9) * 1003).collect();
+        let weights: Vec<f32> = (0..9).map(|k| value(k + 50)).collect();
+        let (mut a, mut b) = (vec![0.0; 1003], vec![0.0; 1003]);
+        vertical(&ring, &rows, &weights, &mut a);
+        vertical_body(&ring, &rows, &weights, &mut b);
+        assert_eq!(a, b);
+
+        for channels in [1, 4] {
+            let first: Vec<usize> = (0..250).map(|x| x * 3 / 2).collect();
+            let weights: Vec<f32> = (0..250 * 16).map(value).collect();
+            let (mut a, mut b) = (vec![0.0; 250 * channels], vec![0.0; 250 * channels]);
+            horizontal(&ring, channels, &first, &weights, 16, &mut a);
+            horizontal_body(&ring, channels, &first, &weights, 16, &mut b);
+            assert_eq!(a, b);
+        }
+
+        let (mut a, mut b) = (vec![0u8; ring.len()], vec![0u8; ring.len()]);
+        store_u8(&ring, &mut a);
+        store_u8_body(&ring, &mut b);
+        assert_eq!(a, b);
+        let (mut a, mut b) = (vec![0u16; ring.len()], vec![0u16; ring.len()]);
+        store_u16(&ring, 4095.0, &mut a);
+        store_u16_body(&ring, 4095.0, &mut b);
+        assert_eq!(a, b);
+    }
+}

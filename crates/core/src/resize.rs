@@ -43,7 +43,7 @@ impl Default for Options {
             filter: Filter::Auto,
             color: ColorMode::Auto,
             refine: 2,
-            antiring: 0.0,
+            antiring: 0.5,
             threads: 0,
         }
     }
@@ -132,112 +132,110 @@ pub(crate) fn resize_plane<T: Sample>(
             dst,
             (row, stride),
             threads,
-            |line, out, scratch| format.store(line, out, scratch),
+            |_, line, out, scratch| format.store(line, out, scratch),
         );
         return Ok(());
     }
 
-    // Working copies of the source and the result.
-    let (src_row, dst_row) = (src.width * channels, width * channels);
-    let mut original = vec![0.0f32; src_row * src.height];
-    for_each_row(&mut original, src_row, src_row, threads, |sy, out| {
-        format.load(src.row(sy), out);
-    });
-    let from = |data: &[f32], row: usize, sy: usize, out: &mut [f32]| {
-        out[..row].copy_from_slice(&data[sy * row..][..row]);
-    };
-    let keep = |line: &[f32], out: &mut [f32], _: &mut Vec<f32>| out.copy_from_slice(line);
+    let line = src.width * channels;
+    let mut original = vec![0.0f32; line * src.height];
+    for_each_row(&mut original, line, threads, |sy, out| format.load(src.row(sy), out));
 
-    let mut result = vec![0.0f32; dst_row * height];
+    // Back-projection. Enlarging is linear, so instead of correcting the large image we
+    // correct the small one that it is made from. "Enlarge, then reduce" becomes a single
+    // filter on the small image, which makes a round cost a fraction of the enlargement.
+    let mut refined = Vec::new();
+    if options.refine > 0 {
+        let back = |from: usize, to: usize, shift: f64| -shift * to as f64 / from as f64;
+        let bx = Axis::new(width, src.width, REDUCE, back(src.width, width, shift.0));
+        let by = Axis::new(height, src.height, REDUCE, back(src.height, height, shift.1));
+        let there_and_back = (&x.then(&bx), &y.then(&by));
+        refined.clone_from(&original);
+        for _ in 0..options.refine {
+            let mut next = vec![0.0f32; original.len()];
+            resample(
+                there_and_back,
+                channels,
+                src.width,
+                |sy, out| out[..line].copy_from_slice(&refined[sy * line..][..line]),
+                &mut next,
+                (line, line),
+                threads,
+                |sy, seen, out, _| {
+                    let (now, goal) = (&refined[sy * line..], &original[sy * line..]);
+                    for (((o, seen), now), goal) in out.iter_mut().zip(seen).zip(now).zip(goal) {
+                        *o = *now + (*goal - *seen);
+                    }
+                },
+            );
+            refined = next;
+        }
+    }
+    let from = if options.refine > 0 { &refined } else { &original };
+    let near_x: Vec<_> = (0..width).map(|i| neighbours(i, src.width, width, shift.0)).collect();
     resample(
         (&x, &y),
         channels,
         src.width,
-        |sy, out| from(&original, src_row, sy, out),
-        &mut result,
-        (dst_row, dst_row),
+        |sy, out| out[..line].copy_from_slice(&from[sy * line..][..line]),
+        dst,
+        (row, stride),
         threads,
-        keep,
-    );
-
-    if options.refine > 0 {
-        // The inverse mapping, with the matching chroma position.
-        let back = |src: usize, dst: usize, shift: f64| -shift * dst as f64 / src as f64;
-        let bx = Axis::new(width, src.width, REDUCE, back(src.width, width, shift.0));
-        let by = Axis::new(height, src.height, REDUCE, back(src.height, height, shift.1));
-        let mut error = vec![0.0f32; original.len()];
-        for _ in 0..options.refine {
-            resample(
-                (&bx, &by),
-                channels,
-                width,
-                |sy, out| from(&result, dst_row, sy, out),
-                &mut error,
-                (src_row, src_row),
-                threads,
-                keep,
-            );
-            for (e, s) in error.iter_mut().zip(&original) {
-                *e = s - *e;
+        |i, enlarged, out, scratch| {
+            if options.antiring > 0.0 {
+                let (y0, y1) = neighbours(i, src.height, height, shift.1);
+                let rows = (&original[y0 * line..][..line], &original[y1 * line..][..line]);
+                limit_ringing(rows, &near_x, channels, enlarged, options.antiring);
             }
-            resample(
-                (&x, &y),
-                channels,
-                src.width,
-                |sy, out| from(&error, src_row, sy, out),
-                &mut result,
-                (dst_row, dst_row),
-                threads,
-                |line, out, _| out.iter_mut().zip(line).for_each(|(o, l)| *o += l),
-            );
-        }
-    }
-    if options.antiring > 0.0 {
-        let source = Source { data: &original, width: src.width, height: src.height, channels };
-        for_each_row(&mut result, dst_row, dst_row, threads, |y, line| {
-            limit_ringing(&source, line, y, (width, height), shift, options.antiring);
-        });
-    }
-    for_each_row(dst, row, stride, threads, |y, out| {
-        format.store(&result[y * dst_row..][..dst_row], out, &mut Vec::new());
-    });
+            format.store(enlarged, out, scratch);
+        },
+    );
     Ok(())
 }
 
 /// The model of "how the small image was made" used by back-projection.
 const REDUCE: Filter = Filter::CatmullRom;
 
-struct Source<'a> {
-    data: &'a [f32],
-    width: usize,
-    height: usize,
-    channels: usize,
+/// The two source samples on either side of output sample `i`.
+fn neighbours(i: usize, from: usize, to: usize, shift: f64) -> (usize, usize) {
+    let before = ((i as f64 + 0.5) * from as f64 / to as f64 + shift - 0.5).floor();
+    let clamp = |v: f64| v.clamp(0.0, (from - 1) as f64) as usize;
+    (clamp(before), clamp(before + 1.0))
 }
 
 /// Pulls each value towards the range of the 4 source pixels around it.
 fn limit_ringing(
-    src: &Source<'_>,
+    (above, below): (&[f32], &[f32]),
+    near_x: &[(usize, usize)],
+    channels: usize,
     line: &mut [f32],
-    y: usize,
-    (width, height): (usize, usize),
-    shift: (f64, f64),
     strength: f32,
 ) {
-    let around = |i: usize, from: usize, to: usize, shift: f64| {
-        let c = ((i as f64 + 0.5) * from as f64 / to as f64 + shift - 0.5).floor();
-        let clamp = |v: f64| v.clamp(0.0, (from - 1) as f64) as usize;
-        (clamp(c), clamp(c + 1.0))
-    };
-    let n = src.channels;
-    let (y0, y1) = around(y, src.height, height, shift.1);
-    for (x, out) in line.chunks_exact_mut(n).enumerate() {
-        let (x0, x1) = around(x, src.width, width, shift.0);
-        for (c, o) in out.iter_mut().enumerate() {
-            let at = |x: usize, y: usize| src.data[(y * src.width + x) * n + c];
-            let (a, b, d, e) = (at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));
-            let limited = o.clamp(a.min(b).min(d.min(e)), a.max(b).max(d.max(e)));
-            *o += (limited - *o) * strength;
+    // Constant sizes let the compiler use SIMD for all channels at once.
+    fn run<const N: usize>(
+        (above, below): (&[f32], &[f32]),
+        near_x: &[(usize, usize)],
+        line: &mut [f32],
+        strength: f32,
+    ) {
+        for (out, (x0, x1)) in line.chunks_exact_mut(N).zip(near_x) {
+            let at = |row: &[f32], x: usize| -> [f32; N] {
+                row[x * N..][..N].try_into().expect("N samples")
+            };
+            let (a, b, c, d) = (at(above, *x0), at(above, *x1), at(below, *x0), at(below, *x1));
+            for i in 0..N {
+                let min = |p: f32, q: f32| if p < q { p } else { q };
+                let max = |p: f32, q: f32| if p > q { p } else { q };
+                let low = min(min(a[i], b[i]), min(c[i], d[i]));
+                let high = max(max(a[i], b[i]), max(c[i], d[i]));
+                let limited = min(max(out[i], low), high);
+                out[i] += (limited - out[i]) * strength;
+            }
         }
+    }
+    match channels {
+        1 => run::<1>((above, below), near_x, line, strength),
+        _ => run::<4>((above, below), near_x, line, strength),
     }
 }
 
@@ -272,15 +270,14 @@ fn thread_count(requested: usize, pixels: usize) -> usize {
 fn for_each_row<T: Send>(
     data: &mut [T],
     row: usize,
-    stride: usize,
     threads: usize,
     work: impl Fn(usize, &mut [T]) + Sync,
 ) {
-    let rows = data.len().div_ceil(stride);
+    let rows = data.len() / row;
     let band = rows.div_ceil(threads.max(1));
     let run = |start: usize, part: &mut [T]| {
-        for (i, line) in part.chunks_mut(stride).enumerate() {
-            work(start + i, &mut line[..row]);
+        for (i, line) in part.chunks_mut(row).enumerate() {
+            work(start + i, line);
         }
     };
     if band >= rows {
@@ -288,7 +285,7 @@ fn for_each_row<T: Send>(
     }
     std::thread::scope(|scope| {
         let run = &run;
-        for (i, part) in data.chunks_mut(band * stride).enumerate() {
+        for (i, part) in data.chunks_mut(band * row).enumerate() {
             scope.spawn(move || run(i * band, part));
         }
     });
@@ -305,7 +302,7 @@ fn resample<T: Send>(
     dst: &mut [T],
     (row, stride): (usize, usize),
     threads: usize,
-    store: impl Fn(&[f32], &mut [T], &mut Vec<f32>) + Sync,
+    store: impl Fn(usize, &mut [f32], &mut [T], &mut Vec<f32>) + Sync,
 ) {
     let width = x.first.len();
     let line = width * channels;
@@ -343,10 +340,10 @@ fn resample<T: Send>(
                 offsets.push(slot * line);
             }
             if y.identity {
-                store(&ring[offsets[0]..][..line], &mut dst[..row], &mut scratch);
+                store(i, &mut ring[offsets[0]..][..line], &mut dst[..row], &mut scratch);
             } else {
                 kernels::vertical(&ring, &offsets, &w[..used], &mut out);
-                store(&out, &mut dst[..row], &mut scratch);
+                store(i, &mut out, &mut dst[..row], &mut scratch);
             }
         }
     };

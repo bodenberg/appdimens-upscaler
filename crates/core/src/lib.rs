@@ -18,6 +18,7 @@ mod kernels;
 mod math;
 pub mod metrics;
 mod resize;
+pub mod video;
 
 pub use error::Error;
 pub use filter::Filter;
