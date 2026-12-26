@@ -72,7 +72,6 @@ Independent JPEG Group.
 | [webp](https://github.com/jaredforth/webp.git) | MIT OR Apache-2.0 |
 | [windows-link](https://github.com/microsoft/windows-rs) | MIT OR Apache-2.0 |
 | [windows-sys](https://github.com/microsoft/windows-rs) | MIT OR Apache-2.0 |
-| [zlib-rs](https://github.com/trifectatechfoundation/zlib-rs) | Zlib |
 | [zmij](https://github.com/dtolnay/zmij) | MIT |
 | [zune-core](https://github.com/etemesi254/zune-image) | MIT OR Apache-2.0 OR Zlib |
 | [zune-jpeg](https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg) | MIT OR Apache-2.0 OR Zlib |
