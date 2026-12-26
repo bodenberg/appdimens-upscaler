@@ -1,5 +1,6 @@
 [package]
 name = "appdimens-upscaler-cli"
+description = "Command line for appdimens-upscaler: resizes and compresses images and videos."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,4 +8,12 @@ license.workspace = true
 repository.workspace = true
 readme = "../../README.md"
 
+[[bin]]
+name = "appdimens-upscaler"
+path = "src/main.rs"
+
 [dependencies]
+appdimens-upscaler = { version = "0.1.0", path = "../core" }
+appdimens-upscaler-codecs = { version = "0.1.0", path = "../codecs" }
+clap = { version = "4.6.10", features = ["derive", "env"] }
+serde_json = "1.0.157"

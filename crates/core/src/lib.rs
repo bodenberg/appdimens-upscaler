@@ -13,6 +13,7 @@
 mod color;
 mod error;
 mod filter;
+mod fit;
 mod image;
 mod kernels;
 mod math;
@@ -22,5 +23,6 @@ pub mod video;
 
 pub use error::Error;
 pub use filter::Filter;
+pub use fit::{fit, Fit, Placement};
 pub use image::{Image, ImageRef, Sample};
 pub use resize::{resize, resize_into, ColorMode, Options};

@@ -1,5 +1,6 @@
 [package]
 name = "appdimens-upscaler-ffi"
+description = "C interface of appdimens-upscaler, for every language that can call C."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,4 +8,9 @@ license.workspace = true
 repository.workspace = true
 readme = "../../README.md"
 
+[lib]
+name = "appdimens_upscaler_c"
+crate-type = ["cdylib", "staticlib"]
+
 [dependencies]
+appdimens-upscaler = { version = "0.1.0", path = "../core" }
