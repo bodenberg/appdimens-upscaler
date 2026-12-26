@@ -1,0 +1,16 @@
+[package]
+name = "appdimens-upscaler"
+description = "Fast, bit-exact image and video-frame upscaling and downscaling, with quality metrics. No dependencies."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "../../README.md"
+keywords = ["image", "video", "resize", "upscale", "simd"]
+categories = ["multimedia::images", "multimedia::video"]
+
+[dependencies]
+
+[lints]
+workspace = true
