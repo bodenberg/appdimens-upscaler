@@ -11,6 +11,7 @@ readme = "../../README.md"
 [[bin]]
 name = "appdimens-upscaler"
 path = "src/main.rs"
+doc = false # its name collides with the library
 
 [dependencies]
 appdimens-upscaler = { version = "0.1.0", path = "../core" }
