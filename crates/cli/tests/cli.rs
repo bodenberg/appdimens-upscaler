@@ -152,8 +152,8 @@ fn video_with_sound_subtitles_and_tags() {
     make(
         &format!(
             "-f lavfi -i testsrc2=s=128x72:r=30000/1001:d=1 -f lavfi -i sine=d=1 -i {srt} \
-             -metadata title=Test -c:v ffv1 -pix_fmt yuv420p -c:a flac -c:s srt \
-             -colorspace bt709 -color_trc bt709 -color_primaries bt709 -color_range tv"
+             -metadata title=Test -vf format=yuv420p,setparams=range=tv:colorspace=bt709:\
+             color_trc=bt709:color_primaries=bt709 -c:v ffv1 -c:a flac -c:s srt"
         ),
         &a,
     );
@@ -212,16 +212,34 @@ fn every_pixel_format_is_kept() {
         ("gray10le", "tv"),
     ] {
         let (a, b) = (dir.path("a.mkv"), dir.path("b.mkv"));
+        // The tag comes in a second step, because some versions convert the pixels.
+        let untagged = dir.path("untagged.mkv");
         make(
-            &format!(
-                "-f lavfi -i testsrc2=s=64x48:r=10:d=0.5,format={format},setparams=range={range} \
-                 -c:v ffv1 -color_range {range}"
-            ),
-            &a,
+            &format!("-f lavfi -i testsrc2=s=64x48:r=10:d=0.5,format={format} -c:v ffv1"),
+            &untagged,
         );
+        make(&format!("-i {untagged} -c copy -color_range {range}"), &a);
         works(&["video", &a, &b, "--lossless", "--overwrite"]);
         assert_eq!(ask(&b, "v:0", "stream=pix_fmt,color_range"), format!("{format},{range}"));
         assert_eq!(frame_hashes(&a, format), frame_hashes(&b, format), "{format} {range}");
+    }
+}
+
+#[test]
+fn every_lossless_codec_is_lossless() {
+    if no_ffmpeg() {
+        return;
+    }
+    let dir = Folder::new("lossless");
+    for range in ["tv", "pc"] {
+        let (untagged, a) = (dir.path("untagged.mkv"), dir.path("a.mkv"));
+        make("-f lavfi -i testsrc2=s=128x72:r=10:d=0.5,format=yuv420p -c:v ffv1", &untagged);
+        make(&format!("-i {untagged} -c copy -color_range {range}"), &a);
+        for codec in ["ffv1", "hevc", "vp9"] {
+            // The program itself decodes the result and compares it.
+            works(&["video", &a, &dir.path("b.mkv"), "--lossless", "--codec", codec, "-o"]);
+            assert_eq!(ask(&dir.path("b.mkv"), "v:0", "stream=color_range"), range, "{codec}");
+        }
     }
 }
 
@@ -231,16 +249,18 @@ fn the_chroma_position_is_kept() {
         return;
     }
     let dir = Folder::new("siting");
+    // Before version 7.1 the position is an option, after it is part of the frames.
+    let filter = run("ffmpeg", &["-v", "error", "-h", "filter=setparams"]);
+    let by_filter = filter.contains("chroma_location");
     for format in ["yuv420p", "yuv420p10le"] {
         for siting in ["left", "center", "topleft"] {
             let (a, b) = (dir.path("a.mkv"), dir.path("b.mkv"));
-            make(
-                &format!(
-                    "-f lavfi -i testsrc2=s=64x48:r=10:d=0.3,format={format} -c:v ffv1 \
-                     -chroma_sample_location {siting}"
-                ),
-                &a,
-            );
+            let tag = if by_filter {
+                format!(",setparams=chroma_location={siting} -c:v ffv1")
+            } else {
+                format!(" -c:v ffv1 -chroma_sample_location {siting}")
+            };
+            make(&format!("-f lavfi -i testsrc2=s=64x48:r=10:d=0.3,format={format}{tag}"), &a);
             assert_eq!(ask(&a, "v:0", "stream=chroma_location"), siting);
             works(&["video", &a, &b, "--lossless", "--overwrite", "-s", "2"]);
             assert_eq!(ask(&b, "v:0", "stream=chroma_location"), siting, "{format}");
@@ -285,13 +305,8 @@ fn difficult_videos() {
     let out = dir.path("vfr-out.mkv");
     assert!(works(&["video", &vfr, &out, "--lossless"]).contains("variable frame rate"));
     let length = |f: &str| -> f64 {
-        ask(f, "v:0", "packet=pts_time")
-            .lines()
-            .last()
-            .unwrap()
-            .trim_end_matches(',')
-            .parse()
-            .unwrap()
+        let times = ask(f, "v:0", "packet=pts_time");
+        times.lines().map(|t| t.trim_end_matches(',').parse().unwrap()).fold(0.0, f64::max)
     };
     assert!((length(&vfr) - length(&out)).abs() < 0.11, "{} {}", length(&vfr), length(&out));
 
@@ -301,10 +316,8 @@ fn difficult_videos() {
         "-f lavfi -i testsrc2=s=64x48:r=25:d=0.4 -c:v ffv1 -vf setfield=tff -field_order tt",
         &tff,
     );
-    if ask(&tff, "v:0", "stream=field_order").starts_with("tt") {
-        fails(&["video", &tff, &dir.path("x.mkv"), "--lossless"], "--deinterlace");
-        works(&["video", &tff, &dir.path("p.mkv"), "--lossless", "--deinterlace"]);
-    }
+    fails(&["video", &tff, &dir.path("x.mkv"), "--lossless"], "--deinterlace");
+    works(&["video", &tff, &dir.path("p.mkv"), "--lossless", "--deinterlace"]);
 
     // Names that look like options or addresses.
     let odd = dir.path(if cfg!(windows) { "-i x.mkv" } else { "-i http:x.mkv" });

@@ -7,6 +7,7 @@ use std::fs;
 use std::io::{self, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use appdimens_upscaler::video::{FrameResizer, Y4mHeader};
 use appdimens_upscaler::{fit, ColorMode, Filter, Fit, Options, Placement};
@@ -164,7 +165,9 @@ impl Pending {
         }
         let name = target.file_name().ok_or("the output needs a file name")?.to_string_lossy();
         // The extension stays last because FFmpeg reads the container from it.
-        let path = target.with_file_name(format!(".{}.partial-{name}", std::process::id()));
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let (id, count) = (std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
+        let path = target.with_file_name(format!(".{id}-{count}.partial-{name}"));
         Ok(Pending { path, target: target.to_owned() })
     }
 

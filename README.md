@@ -24,7 +24,7 @@ Part of the [AppDimens family](https://github.com/bodenberg/appdimens).
 
 | Operation | Lossless? |
 |---|---|
-| `image` to PNG or WebP (default), `video --lossless` | **Yes.** Every sample of the result is kept, checked by the tests. |
+| `image` to PNG or WebP (default), `video --lossless` | **Yes.** Every sample of the result is kept, checked by the tests. A lossless video is also decoded again and compared before the command reports success. |
 | Upscaling with `--filter nearest` by a whole number | **Yes**, it can be undone exactly. |
 | Other upscaling | No detail of the source is thrown away, but the new pixels are an estimate. Detail that the source never had cannot be recovered. |
 | Downscaling | **No.** Fewer pixels hold less detail. The goal is to lose only what no longer fits. |

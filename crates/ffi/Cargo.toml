@@ -14,3 +14,6 @@ crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
 appdimens-upscaler = { version = "0.1.0", path = "../core" }
+
+[lints]
+workspace = true

@@ -4,9 +4,10 @@
 //! sound. Nothing of FFmpeg is linked or shipped, so its licence and the licences of its
 //! encoders stay with that installation.
 
+use std::hash::{DefaultHasher, Hasher};
 use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::mpsc::sync_channel;
 
 use appdimens_upscaler::video::{FrameResizer, Siting, Y4mHeader};
@@ -125,6 +126,16 @@ struct Source {
     subtitles: Vec<String>,
     audio: Vec<String>,
     notes: Vec<String>,
+}
+
+impl Source {
+    fn range(&self) -> &'static str {
+        if self.full_range {
+            "full"
+        } else {
+            "limited"
+        }
+    }
 }
 
 fn ratio(text: &str) -> Option<f64> {
@@ -367,6 +378,64 @@ impl Drop for Running {
     }
 }
 
+/// Starts an FFmpeg that decodes one video stream, through `filters`, to a pipe.
+fn start_decoder(
+    tools: &Tools,
+    file: &Path,
+    stream: &str,
+    filters: &[String],
+) -> Result<(Running, BufReader<ChildStdout>)> {
+    let mut decode = tools.command("ffmpeg");
+    decode
+        .args(["-v", "error", "-nostdin", "-i"])
+        .arg(file_argument(file))
+        .args(["-map", stream, "-vf", &filters.join(","), "-fps_mode", "passthrough"])
+        .args(["-strict", "-1", "-f", "yuv4mpegpipe", "-"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped());
+    let mut decoder = Running(decode.spawn().map_err(|e| start_error("ffmpeg", &e))?);
+    let pipe = decoder.0.stdout.take().ok_or("no pipe from FFmpeg")?;
+    Ok((decoder, BufReader::with_capacity(1 << 20, pipe)))
+}
+
+/// Decodes a lossless result and checks that it holds exactly the frames that were sent.
+/// Encoders and versions of FFmpeg differ, so the promise is checked and not assumed.
+fn verify(
+    tools: &Tools,
+    file: &Path,
+    source: &Source,
+    (frames, hash): (u64, u64),
+    frame_len: usize,
+) -> Result<()> {
+    let different = || Err("this FFmpeg changed the pixels, so the result is not lossless".into());
+    let written = probe(tools, file)?;
+    if (written.full_range, &written.pipe_format) != (source.full_range, &source.pipe_format) {
+        return different();
+    }
+    let range = source.range();
+    let filters = [
+        format!("scale=in_range={range}:out_range={range}"),
+        format!("format={}", source.pipe_format),
+    ];
+    let (decoder, mut input) = start_decoder(tools, file, "0:V:0", &filters)?;
+    let header = Y4mHeader::read(&mut input).map_err(|e| format!("FFmpeg decoder: {e}"))?;
+    if header.format.frame_len() != Ok(frame_len) {
+        return different();
+    }
+    let (mut seen, mut seen_hash) = (0, DefaultHasher::new());
+    let mut frame = Vec::new();
+    while header.read_frame(&mut input, &mut frame).map_err(|e| format!("FFmpeg decoder: {e}"))? {
+        seen_hash.write(&frame);
+        seen += 1;
+    }
+    decoder.wait("verify")?;
+    if (seen, seen_hash.finish()) == (frames, hash) {
+        Ok(())
+    } else {
+        different()
+    }
+}
+
 pub fn run(args: &VideoArgs) -> Result<()> {
     let options = args.resample.options()?;
     let container = extension(&args.output);
@@ -397,7 +466,7 @@ pub fn run(args: &VideoArgs) -> Result<()> {
     let even = |v: usize, on: bool| if on { (v.div_ceil(2) * 2).max(2) } else { v };
     let size = (even(place.size.0, halves_w), even(place.size.1, halves_h));
 
-    let range = if source.full_range { "full" } else { "limited" };
+    let range = source.range();
     let mut filters = Vec::new();
     if args.deinterlace {
         filters.push("bwdif=mode=send_frame".to_owned());
@@ -417,25 +486,26 @@ pub fn run(args: &VideoArgs) -> Result<()> {
         let (w, h) = (down(w, halves_w).max(1), down(h, halves_h).max(1));
         filters.push(format!("crop={w}:{h}:{}:{}", down(x, halves_w), down(y, halves_h)));
     }
-    let mut decode = tools.command("ffmpeg");
-    decode
-        .args(["-v", "error", "-nostdin", "-i"])
-        .arg(file_argument(&args.input))
-        .args(["-map", "0:V:0", "-vf", &filters.join(","), "-fps_mode", "passthrough"])
-        .args(["-strict", "-1", "-f", "yuv4mpegpipe", "-"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped());
-
     let codec_args = encoder(&tools, codec, args, &source.pipe_format)?;
-    let mut tags = vec![format!("range={range}")];
+    // Newer versions of FFmpeg think that FFV1 has no full range and would convert the
+    // pixels. So it gets no hint here, and the finished file gets the right tag.
+    let tag_later = codec == Codec::Ffv1 && source.full_range;
+    let mut tags = vec![format!("range={}", if tag_later { "limited" } else { range })];
     tags.extend(source.colour.iter().map(|(option, v)| format!("{option}={v}")));
     let siting = source.siting.unwrap_or_default();
-    let siting_tag: &[&str] = match source.siting {
-        None => &[],
-        Some(Siting::Left) => &["-chroma_sample_location", "left"],
-        Some(Siting::Center) => &["-chroma_sample_location", "center"],
-        Some(Siting::TopLeft) => &["-chroma_sample_location", "topleft"],
-    };
+    let siting_tag = source.siting.map(|s| match s {
+        Siting::Left => "left",
+        Siting::Center => "center",
+        Siting::TopLeft => "topleft",
+    });
+    if let Some(name) = siting_tag {
+        // FFmpeg 7.1 and later take it from the filter, earlier ones from the option.
+        let help = tools.output("ffmpeg", &["-v", "error", "-h", "filter=setparams"], None)?;
+        if help.contains("chroma_location") {
+            tags.push(format!("chroma_location={name}"));
+        }
+    }
+    let siting_option = siting_tag.map(|name| ["-chroma_sample_location", name]);
     let others = other_streams(args, &container, &mut source);
     let mut encode = tools.command("ffmpeg");
     encode
@@ -448,7 +518,7 @@ pub fn run(args: &VideoArgs) -> Result<()> {
         .args(["-vf", &format!("setparams={}", tags.join(":"))])
         .args(&codec_args)
         .args(["-pix_fmt", &source.pipe_format])
-        .args(siting_tag)
+        .args(siting_option.iter().flatten())
         .args(if matches!(container.as_str(), "mp4" | "mov" | "m4v") {
             &["-movflags", "+faststart"][..]
         } else {
@@ -462,9 +532,7 @@ pub fn run(args: &VideoArgs) -> Result<()> {
         eprintln!("note: {note}");
     }
 
-    let mut decoder = Running(decode.spawn().map_err(|e| start_error("ffmpeg", &e))?);
-    let mut input =
-        BufReader::with_capacity(1 << 20, decoder.0.stdout.take().ok_or("no pipe from FFmpeg")?);
+    let (decoder, mut input) = start_decoder(&tools, &args.input, "0:V:0", &filters)?;
     let from = Y4mHeader::read(&mut input).map_err(|e| format!("FFmpeg decoder: {e}"))?;
     let mut to = from.clone();
     let mut resizer =
@@ -479,6 +547,7 @@ pub fn run(args: &VideoArgs) -> Result<()> {
 
     // Reading, resizing and writing overlap. The short queues bound the memory.
     let mut frames = 0u64;
+    let mut hash = DefaultHasher::new();
     let piped = std::thread::scope(|scope| -> Result<()> {
         let (read_tx, read_rx) = sync_channel::<Vec<u8>>(2);
         let (used_tx, used_rx) = sync_channel::<Vec<u8>>(4);
@@ -512,6 +581,9 @@ pub fn run(args: &VideoArgs) -> Result<()> {
                 break;
             }
             let _ = used_tx.try_send(frame);
+            if args.lossless {
+                hash.write(&out);
+            }
             if write_tx.send(out).is_err() {
                 break; // the encoder stopped; its own error follows
             }
@@ -530,6 +602,22 @@ pub fn run(args: &VideoArgs) -> Result<()> {
     encoder.wait("encode")?;
     if frames == 0 {
         return Err("the video has no frames".into());
+    }
+    let pending = if tag_later {
+        let tagged = Pending::new(&args.output, args.overwrite)?;
+        let mut copy = tools.command("ffmpeg");
+        copy.args(["-v", "error", "-nostdin", "-i"])
+            .arg(file_argument(&pending.path))
+            .args(["-map", "0", "-c", "copy", "-color_range:v", "pc"])
+            .arg(file_argument(&tagged.path))
+            .stdin(Stdio::null());
+        Running(copy.spawn().map_err(|e| start_error("ffmpeg", &e))?).wait("tag")?;
+        tagged
+    } else {
+        pending
+    };
+    if args.lossless {
+        verify(&tools, &pending.path, &source, (frames, hash.finish()), frame_len)?;
     }
     let bytes = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
     let sizes = (bytes(&args.input), bytes(&pending.path));

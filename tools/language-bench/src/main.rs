@@ -76,7 +76,8 @@ fn main() {
                 line
             ))
         );
-        assert!(a == b && b == c, "the results differ");
+        assert!(a == b, "C differs from Rust");
+        assert!(a == c, "assembly differs from Rust");
         println!("horizontal, one 3840-pixel RGBA row, 6 taps");
         println!(
             "  Rust {:7.2}",
@@ -93,7 +94,7 @@ fn main() {
                 width
             ))
         );
-        assert!(a == b, "the results differ");
+        assert!(a == b, "C differs from Rust");
     }
     println!("all results are bit-identical");
 }

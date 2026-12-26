@@ -95,7 +95,7 @@ fn vertical_body(ring: &[f32], rows: &[usize], weights: &[f32], out: &mut [f32])
     let len = out.len();
     let split = len - len % N;
     let (blocks, tail) = out.split_at_mut(split);
-    for (b, block) in blocks.chunks_exact_mut(N).enumerate() {
+    for (b, block) in blocks.as_chunks_mut::<N>().0.iter_mut().enumerate() {
         let mut acc = [0.0f32; N];
         for (row, w) in rows.iter().zip(weights) {
             let s: &[f32; N] = ring[row + b * N..][..N].try_into().expect("N samples");
@@ -122,10 +122,12 @@ fn horizontal_rgba_body(
     taps: usize,
     out: &mut [f32],
 ) {
-    for ((o, x), w) in out.chunks_exact_mut(4).zip(first).zip(weights.chunks_exact(taps)) {
+    for ((o, x), w) in
+        out.as_chunks_mut::<4>().0.iter_mut().zip(first).zip(weights.chunks_exact(taps))
+    {
         let s = &src[*x * 4..][..taps * 4];
         let mut a = [0.0f32; 8];
-        for (s, w) in s.chunks_exact(8).zip(w.chunks_exact(2)) {
+        for (s, w) in s.as_chunks::<8>().0.iter().zip(w.as_chunks::<2>().0) {
             let w = [w[0], w[0], w[0], w[0], w[1], w[1], w[1], w[1]];
             for i in 0..8 {
                 a[i] += s[i] * w[i];
@@ -145,9 +147,11 @@ fn horizontal_rows_body(
     taps: usize,
     out: &mut [f32],
 ) {
-    for ((o, x), w) in out.chunks_exact_mut(ROWS).zip(first).zip(weights.chunks_exact(taps)) {
+    for ((o, x), w) in
+        out.as_chunks_mut::<ROWS>().0.iter_mut().zip(first).zip(weights.chunks_exact(taps))
+    {
         let mut a = [0.0f32; ROWS];
-        for (s, w) in src[*x * ROWS..][..taps * ROWS].chunks_exact(ROWS).zip(w) {
+        for (s, w) in src[*x * ROWS..][..taps * ROWS].as_chunks::<ROWS>().0.iter().zip(w) {
             for i in 0..ROWS {
                 a[i] += s[i] * w;
             }
@@ -186,12 +190,12 @@ fn transpose(m: [[f32; 8]; 8]) -> [[f32; 8]; 8] {
 #[inline(always)]
 fn interleave_body(src: &[f32], row: usize, out: &mut [f32]) {
     let whole = row - row % ROWS;
-    for (x, o) in (0..whole).step_by(ROWS).zip(out.chunks_exact_mut(ROWS * ROWS)) {
+    for (x, o) in (0..whole).step_by(ROWS).zip(out.as_chunks_mut::<{ ROWS * ROWS }>().0) {
         let mut m = [[0.0f32; ROWS]; ROWS];
         for (r, m) in m.iter_mut().enumerate() {
             m.copy_from_slice(&src[r * row + x..][..ROWS]);
         }
-        for (o, m) in o.chunks_exact_mut(ROWS).zip(&transpose(m)) {
+        for (o, m) in o.as_chunks_mut::<ROWS>().0.iter_mut().zip(&transpose(m)) {
             o.copy_from_slice(m);
         }
     }
@@ -205,9 +209,9 @@ fn interleave_body(src: &[f32], row: usize, out: &mut [f32]) {
 #[inline(always)]
 fn deinterleave_body(src: &[f32], row: usize, rows: &[usize], ring: &mut [f32]) {
     let whole = row - row % ROWS;
-    for (x, s) in (0..whole).step_by(ROWS).zip(src.chunks_exact(ROWS * ROWS)) {
+    for (x, s) in (0..whole).step_by(ROWS).zip(src.as_chunks::<{ ROWS * ROWS }>().0) {
         let mut m = [[0.0f32; ROWS]; ROWS];
-        for (m, s) in m.iter_mut().zip(s.chunks_exact(ROWS)) {
+        for (m, s) in m.iter_mut().zip(s.as_chunks::<ROWS>().0) {
             m.copy_from_slice(s);
         }
         for (start, m) in rows.iter().zip(&transpose(m)) {

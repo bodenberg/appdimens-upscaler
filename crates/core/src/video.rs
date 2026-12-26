@@ -179,11 +179,13 @@ impl FrameResizer {
             if bytes == 2 {
                 let (samples, result) = &mut self.deep;
                 samples.clear();
-                samples.extend(plane.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])));
+                samples.extend(
+                    plane.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes([b[0], b[1]])),
+                );
                 result.resize(dw * dh, 0);
                 let image = ImageRef::new(samples.as_slice(), sw, sh, 1)?;
                 plan.run(image, &mut result[..dw * dh], dw, &mut self.buffers);
-                for (o, v) in out.chunks_exact_mut(2).zip(&*result) {
+                for (o, v) in out.as_chunks_mut::<2>().0.iter_mut().zip(&*result) {
                     o.copy_from_slice(&v.to_le_bytes());
                 }
             } else {

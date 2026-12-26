@@ -127,7 +127,7 @@ fn transparent_pixels_do_not_leak() {
     for (w, h) in [(9, 9), (75, 75)] {
         for color in [ColorMode::Linear, ColorMode::Stored] {
             let out = resize(src, w, h, &options(|o| o.color = color)).unwrap();
-            for p in out.data().chunks_exact(4) {
+            for p in out.data().as_chunks::<4>().0 {
                 assert!(p[1] <= 1, "green leaked: {p:?}");
                 assert!(p[3] == 0 || p[0] >= 253, "red darkened: {p:?}");
             }
@@ -257,7 +257,7 @@ fn deep_video_saturates_at_its_own_white() {
     let mut out = vec![0; 40 * 40 * 2];
     let o = options(|o| o.antiring = 0.0);
     resize_frame(&src, from, &mut out, (40, 40), Siting::Left, &o).unwrap();
-    let max = out.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).max();
+    let max = out.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes([b[0], b[1]])).max();
     assert_eq!(max, Some(1023));
 }
 

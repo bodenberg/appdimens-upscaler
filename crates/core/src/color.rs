@@ -131,23 +131,20 @@ impl Format {
             }
             1 => T::load(src, out, self.max),
             2 => {
-                for (s, o) in src.chunks_exact(2).zip(out.chunks_exact_mut(4)) {
+                for (s, o) in src.as_chunks::<2>().0.iter().zip(out.as_chunks_mut::<4>().0) {
                     let a = s[1].to_unit();
-                    *TryInto::<&mut [f32; 4]>::try_into(o).expect("4") =
-                        [color(s[0]) * a, 0.0, 0.0, a];
+                    *o = [color(s[0]) * a, 0.0, 0.0, a];
                 }
             }
             3 => {
-                for (s, o) in src.chunks_exact(3).zip(out.chunks_exact_mut(4)) {
-                    *TryInto::<&mut [f32; 4]>::try_into(o).expect("4") =
-                        [color(s[0]), color(s[1]), color(s[2]), 0.0];
+                for (s, o) in src.as_chunks::<3>().0.iter().zip(out.as_chunks_mut::<4>().0) {
+                    *o = [color(s[0]), color(s[1]), color(s[2]), 0.0];
                 }
             }
             _ => {
-                for (s, o) in src.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+                for (s, o) in src.as_chunks::<4>().0.iter().zip(out.as_chunks_mut::<4>().0) {
                     let a = s[3].to_unit();
-                    *TryInto::<&mut [f32; 4]>::try_into(o).expect("4") =
-                        [color(s[0]) * a, color(s[1]) * a, color(s[2]) * a, a];
+                    *o = [color(s[0]) * a, color(s[1]) * a, color(s[2]) * a, a];
                 }
             }
         }
@@ -163,14 +160,14 @@ impl Format {
                     }
                 }
                 3 => {
-                    for (s, o) in src.chunks_exact(4).zip(out.chunks_exact_mut(3)) {
+                    for (s, o) in src.as_chunks::<4>().0.iter().zip(out.as_chunks_mut::<3>().0) {
                         for i in 0..3 {
                             o[i] = T::from_linear(s[i]);
                         }
                     }
                 }
                 n => {
-                    for (s, o) in src.chunks_exact(4).zip(out.chunks_exact_mut(n)) {
+                    for (s, o) in src.as_chunks::<4>().0.iter().zip(out.chunks_exact_mut(n)) {
                         let mut alpha = [T::default()];
                         T::store(&s[3..], &mut alpha, self.max);
                         let transparent = alpha[0] == T::default() || s[3] <= 0.0;
@@ -191,12 +188,12 @@ impl Format {
             1 => T::store(src, out, self.max),
             3 => {
                 scratch.clear();
-                scratch.extend(src.chunks_exact(4).flat_map(|s| [s[0], s[1], s[2]]));
+                scratch.extend(src.as_chunks::<4>().0.iter().flat_map(|s| [s[0], s[1], s[2]]));
                 T::store(scratch, out, self.max);
             }
             n => {
                 scratch.clear();
-                for s in src.chunks_exact(4) {
+                for s in src.as_chunks::<4>().0 {
                     let a = s[3];
                     let k = if a > 0.0 { 1.0 / a } else { 0.0 };
                     scratch.extend(s[..n - 1].iter().map(|v| v * k));

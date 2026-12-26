@@ -323,7 +323,8 @@ impl Scratch {
                 *h = from_high[*x];
             }
         } else {
-            let to = self.low.chunks_exact_mut(4).zip(self.high.chunks_exact_mut(4));
+            let to =
+                self.low.as_chunks_mut::<4>().0.iter_mut().zip(self.high.as_chunks_mut::<4>().0);
             for ((l, h), x) in to.zip(near_x) {
                 l.copy_from_slice(&from_low[x * 4..][..4]);
                 h.copy_from_slice(&from_high[x * 4..][..4]);

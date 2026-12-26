@@ -6,7 +6,9 @@ fn main() {
         assert!(Command::new(cmd).args(args).status().expect(cmd).success(), "{cmd} failed");
     };
     let path = |name: &str| format!("{out}/{name}");
-    run("cc", &["-O3", "-mavx2", "-c", "kernels.c", "-o", &path("c.o")]);
+    // Some systems let the C compiler fuse a multiplication and an addition, which rounds
+    // once instead of twice and changes the result.
+    run("cc", &["-O3", "-mavx2", "-ffp-contract=off", "-c", "kernels.c", "-o", &path("c.o")]);
     run("nasm", &["-felf64", "kernels.asm", "-o", &path("asm.o")]);
     println!("cargo:rustc-link-arg={}", path("c.o"));
     println!("cargo:rustc-link-arg={}", path("asm.o"));
