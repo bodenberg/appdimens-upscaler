@@ -226,6 +226,29 @@ fn every_pixel_format_is_kept() {
 }
 
 #[test]
+fn the_chroma_position_is_kept() {
+    if no_ffmpeg() {
+        return;
+    }
+    let dir = Folder::new("siting");
+    for format in ["yuv420p", "yuv420p10le"] {
+        for siting in ["left", "center", "topleft"] {
+            let (a, b) = (dir.path("a.mkv"), dir.path("b.mkv"));
+            make(
+                &format!(
+                    "-f lavfi -i testsrc2=s=64x48:r=10:d=0.3,format={format} -c:v ffv1 \
+                     -chroma_sample_location {siting}"
+                ),
+                &a,
+            );
+            assert_eq!(ask(&a, "v:0", "stream=chroma_location"), siting);
+            works(&["video", &a, &b, "--lossless", "--overwrite", "-s", "2"]);
+            assert_eq!(ask(&b, "v:0", "stream=chroma_location"), siting, "{format}");
+        }
+    }
+}
+
+#[test]
 fn difficult_videos() {
     if no_ffmpeg() {
         return;
@@ -284,7 +307,7 @@ fn difficult_videos() {
     }
 
     // Names that look like options or addresses.
-    let odd = dir.path("-i http:x.mkv");
+    let odd = dir.path(if cfg!(windows) { "-i x.mkv" } else { "-i http:x.mkv" });
     fs::copy(&late, &odd).unwrap();
     works(&[
         "video",

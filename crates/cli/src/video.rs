@@ -115,7 +115,8 @@ struct Source {
     pipe_format: String,
     full_range: bool,
     rgb: bool,
-    siting: Siting,
+    /// `None` when the file does not say.
+    siting: Option<Siting>,
     rate: String,
     /// Seconds between the start of the file and the first video frame.
     delay: f64,
@@ -231,9 +232,10 @@ fn probe(tools: &Tools, input: &Path) -> Result<Source> {
         full_range: video["color_range"] == "pc" || format.starts_with("yuvj"),
         rgb,
         siting: match text(video, "chroma_location").as_str() {
-            "center" => Siting::Center,
-            "topleft" => Siting::TopLeft,
-            _ => Siting::Left,
+            "left" => Some(Siting::Left),
+            "center" => Some(Siting::Center),
+            "topleft" => Some(Siting::TopLeft),
+            _ => None,
         },
         rate,
         delay: match (start(video), start(&json["format"])) {
@@ -427,6 +429,13 @@ pub fn run(args: &VideoArgs) -> Result<()> {
     let codec_args = encoder(&tools, codec, args, &source.pipe_format)?;
     let mut tags = vec![format!("range={range}")];
     tags.extend(source.colour.iter().map(|(option, v)| format!("{option}={v}")));
+    let siting = source.siting.unwrap_or_default();
+    let siting_tag: &[&str] = match source.siting {
+        None => &[],
+        Some(Siting::Left) => &["-chroma_sample_location", "left"],
+        Some(Siting::Center) => &["-chroma_sample_location", "center"],
+        Some(Siting::TopLeft) => &["-chroma_sample_location", "topleft"],
+    };
     let others = other_streams(args, &container, &mut source);
     let mut encode = tools.command("ffmpeg");
     encode
@@ -439,12 +448,14 @@ pub fn run(args: &VideoArgs) -> Result<()> {
         .args(["-vf", &format!("setparams={}", tags.join(":"))])
         .args(&codec_args)
         .args(["-pix_fmt", &source.pipe_format])
+        .args(siting_tag)
         .args(if matches!(container.as_str(), "mp4" | "mov" | "m4v") {
             &["-movflags", "+faststart"][..]
         } else {
             &[]
         })
         .arg(file_argument(&pending.path))
+        .env("SVT_LOG", "1") // only errors
         .stdin(Stdio::piped())
         .stdout(Stdio::null());
     for note in &source.notes {
@@ -457,9 +468,9 @@ pub fn run(args: &VideoArgs) -> Result<()> {
     let from = Y4mHeader::read(&mut input).map_err(|e| format!("FFmpeg decoder: {e}"))?;
     let mut to = from.clone();
     let mut resizer =
-        FrameResizer::new(from.format, size, source.siting, &options).map_err(|e| e.to_string())?;
+        FrameResizer::new(from.format, size, siting, &options).map_err(|e| e.to_string())?;
     to.format = resizer.output_format();
-    to.siting = Some(source.siting);
+    to.siting = Some(siting);
     to.full_range = source.full_range;
     let frame_len = to.format.frame_len().map_err(|e| e.to_string())?;
     let mut encoder = Running(encode.spawn().map_err(|e| start_error("ffmpeg", &e))?);

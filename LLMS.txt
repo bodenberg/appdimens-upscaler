@@ -1,0 +1,12 @@
+# appdimens-upscaler
+
+> Upscaling, downscaling and compression of images and videos in Rust, without neural networks. Bit-identical results on every platform. Version 0.1.0, not published to registries yet; install from Git.
+
+- [README](README.md): what is lossless, command line, Rust, C, quality and speed
+- [C header](crates/ffi/include/appdimens_upscaler.h)
+- Crates: `crates/core` (resize, fit, video::FrameResizer, metrics; no dependencies), `crates/codecs` (PNG, WebP, JPEG), `crates/ffi` (C), `crates/cli`
+- Commands: `image IN OUT`, `video IN OUT` (needs ffmpeg and ffprobe), `y4m` (stdin to stdout), `compare A B`
+- Size: `--scale N` | `--width N` | `--height N` [`--fit contain|cover|stretch`]. Image quality: `--lossless` | `--quality 1-100` | `--min-ssim 0-1`. Video: `--codec av1|hevc|h264|vp9|ffv1`, `--crf N`, `--lossless`
+- For game frames (FSR, DLSS, XeSS, MetalFX presets) use appdimens-games instead.
+
+Checks before a change: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace --release`, `crates/ffi/tests/run.sh`. The hashes in `crates/core/tests/resize.rs` change only when the algorithm changes on purpose.

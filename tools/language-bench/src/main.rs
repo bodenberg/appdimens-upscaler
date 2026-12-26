@@ -80,7 +80,7 @@ fn main() {
         println!("horizontal, one 3840-pixel RGBA row, 6 taps");
         println!(
             "  Rust {:7.2}",
-            time(|| kernels::horizontal(black_box(&ring), 4, &first, &weights, taps, &mut a))
+            time(|| kernels::horizontal_rgba(black_box(&ring), &first, &weights, taps, &mut a))
         );
         println!(
             "  C    {:7.2}",

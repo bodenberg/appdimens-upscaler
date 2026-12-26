@@ -284,6 +284,8 @@ impl Y4mHeader {
             "" => {}
             "jpeg" => self.siting = Some(Siting::Center),
             "mpeg2" => self.siting = Some(Siting::Left),
+            // The name FFmpeg uses for chroma on the top left sample.
+            "paldv" => self.siting = Some(Siting::TopLeft),
             depth => {
                 let depth: u8 = depth.trim_start_matches('p').parse().map_err(|_| unknown())?;
                 if !(8..=16).contains(&depth) {
@@ -307,6 +309,7 @@ impl Y4mHeader {
         let suffix = match (f.depth, f.chroma, self.siting) {
             (8, Chroma::C420, Some(Siting::Center)) => "jpeg".to_owned(),
             (8, Chroma::C420, Some(Siting::Left)) => "mpeg2".to_owned(),
+            (8, Chroma::C420, Some(Siting::TopLeft)) => "paldv".to_owned(),
             (8, ..) => String::new(),
             (n, Chroma::Mono, _) => n.to_string(),
             (n, ..) => format!("p{n}"),
@@ -355,6 +358,7 @@ mod tests {
         for (chroma, depth, siting) in [
             (Chroma::C420, 8, Some(Siting::Left)),
             (Chroma::C420, 8, Some(Siting::Center)),
+            (Chroma::C420, 8, Some(Siting::TopLeft)),
             (Chroma::C420, 10, None),
             (Chroma::C422, 12, None),
             (Chroma::C444, 8, None),
