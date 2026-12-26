@@ -1,0 +1,11 @@
+# Only licences that can ship inside an Apache-2.0 project. Checked in CI.
+[licenses]
+allow = ["Apache-2.0", "MIT", "BSD-3-Clause", "Zlib", "Unicode-3.0", "IJG"]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
