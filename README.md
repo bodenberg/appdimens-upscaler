@@ -38,6 +38,8 @@ There are no published packages yet. With [Rust](https://rustup.rs) 1.89 or newe
 cargo install --git https://github.com/bodenberg/appdimens-upscaler appdimens-upscaler-cli
 ```
 
+The library alone: `cargo add --git https://github.com/bodenberg/appdimens-upscaler appdimens-upscaler`.
+
 For video, also install [FFmpeg](https://ffmpeg.org/download.html).
 
 ## Command line

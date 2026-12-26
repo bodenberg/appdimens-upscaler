@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "../../README.md"
+publish = false # a C library: other crates cannot depend on it
 
 [lib]
 name = "appdimens_upscaler_c"

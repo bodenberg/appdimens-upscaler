@@ -3,6 +3,7 @@
 > Upscaling, downscaling and compression of images and videos in Rust, without neural networks. Bit-identical results on every platform. Version 0.1.0, not published to registries yet; install from Git.
 
 - [README](README.md): what is lossless, command line, Rust, C, quality and speed
+- [Publishing](PUBLISHING.md): how a release reaches crates.io
 - [C header](crates/ffi/include/appdimens_upscaler.h)
 - Crates: `crates/core` (resize, fit, video::FrameResizer, metrics; no dependencies), `crates/codecs` (PNG, WebP, JPEG), `crates/ffi` (C), `crates/cli`
 - Commands: `image IN OUT`, `video IN OUT` (needs ffmpeg and ffprobe), `y4m` (stdin to stdout), `compare A B`

@@ -7,6 +7,8 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "../../README.md"
+keywords = ["image", "compression", "png", "webp", "jpeg"]
+categories = ["multimedia::images", "compression"]
 
 [dependencies]
 appdimens-upscaler = { version = "0.1.0", path = "../core" }
