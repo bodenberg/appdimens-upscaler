@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Every function that can fail returns ADU_OK or one of the ADU_ERROR_ codes.
- * All functions may be called from several threads at the same time.
+ * Functions may be called from several threads at the same time, unless noted.
  */
 #ifndef APPDIMENS_UPSCALER_H
 #define APPDIMENS_UPSCALER_H
@@ -73,15 +73,28 @@ int32_t adu_resize_f32(const float *src, size_t src_len, uint32_t src_width,
 /* Bytes of one planar YUV frame, or 0 if the layout is not valid. */
 size_t adu_frame_len(uint32_t width, uint32_t height, uint32_t chroma, uint32_t depth);
 
+/* Resizes the frames of one video. It prepares the filters once and keeps its memory. */
+typedef struct adu_frame_resizer adu_frame_resizer;
+
 /*
- * Resizes one planar YUV frame: planes one after the other, without space between rows.
- * depth is 8 to 16; more than 8 bits are little-endian 16-bit samples. Lengths are bytes
- * and must be exactly adu_frame_len.
+ * depth is 8 to 16; more than 8 bits are little-endian 16-bit samples. ADU_COLOR_LINEAR is
+ * refused. On success *out must later go to adu_frame_resizer_free; on failure it is NULL.
  */
-int32_t adu_resize_frame(const uint8_t *src, size_t src_len, uint32_t src_width,
-                         uint32_t src_height, uint32_t chroma, uint32_t depth, uint32_t siting,
-                         uint8_t *dst, size_t dst_len, uint32_t dst_width, uint32_t dst_height,
-                         const adu_options *options);
+int32_t adu_frame_resizer_new(uint32_t src_width, uint32_t src_height, uint32_t chroma,
+                              uint32_t depth, uint32_t siting, uint32_t dst_width,
+                              uint32_t dst_height, const adu_options *options,
+                              adu_frame_resizer **out);
+
+/*
+ * Resizes one frame: planes one after the other, without space between rows. Lengths are
+ * bytes and must be exactly adu_frame_len. Unlike the other functions, one resizer must not
+ * run in two threads at the same time.
+ */
+int32_t adu_frame_resizer_run(adu_frame_resizer *resizer, const uint8_t *src, size_t src_len,
+                              uint8_t *dst, size_t dst_len);
+
+/* NULL is allowed. */
+void adu_frame_resizer_free(adu_frame_resizer *resizer);
 
 /* English text for a code. Never NULL; do not free it. */
 const char *adu_error_message(int32_t code);

@@ -6,7 +6,7 @@
 use std::io::{self, BufRead, Read, Write};
 
 use crate::image::ImageRef;
-use crate::resize::{resize_plane, Options};
+use crate::resize::{Buffers, Options, Plan};
 use crate::{ColorMode, Error};
 
 /// How many chroma samples there are.
@@ -82,66 +82,116 @@ impl FrameFormat {
     }
 }
 
-/// Resizes one frame. `src` and `dst` hold the planes one after the other, without
-/// space between rows. [`ColorMode::Auto`] and [`ColorMode::Stored`] are the same here;
-/// [`ColorMode::Linear`] is refused, because the transfer curve of a video is not sRGB.
+/// Resizes one frame. For more than one frame, [`FrameResizer`] is faster.
 pub fn resize_frame(
     src: &[u8],
     from: FrameFormat,
     dst: &mut [u8],
-    (width, height): (usize, usize),
+    size: (usize, usize),
     siting: Siting,
     options: &Options,
 ) -> Result<(), Error> {
-    let to = FrameFormat { width, height, ..from };
-    let (src_len, dst_len) = (from.frame_len()?, to.frame_len()?);
-    for (needed, got) in [(src_len, src.len()), (dst_len, dst.len())] {
-        if got != needed {
-            return Err(Error::BufferTooSmall { needed, got });
+    FrameResizer::new(from, size, siting, options)?.resize(src, dst)
+}
+
+/// Resizes the frames of a video. It prepares the filters once and keeps its memory.
+pub struct FrameResizer {
+    from: FrameFormat,
+    to: FrameFormat,
+    lengths: (usize, usize),
+    luma: Plan,
+    chroma: Option<Plan>,
+    buffers: Buffers,
+    /// Samples of more than 8 bits.
+    deep: (Vec<u16>, Vec<u16>),
+}
+
+impl FrameResizer {
+    /// Prepares for frames of the layout `from`, to be resized to `width` and `height`.
+    ///
+    /// [`ColorMode::Auto`] and [`ColorMode::Stored`] are the same here. [`ColorMode::Linear`]
+    /// is refused, because the transfer curve of a video is not the one of sRGB.
+    pub fn new(
+        from: FrameFormat,
+        (width, height): (usize, usize),
+        siting: Siting,
+        options: &Options,
+    ) -> Result<FrameResizer, Error> {
+        let to = FrameFormat { width, height, ..from };
+        let lengths = (from.frame_len()?, to.frame_len()?);
+        if options.color == ColorMode::Linear {
+            return Err(Error::InvalidOption);
         }
-    }
-    if options.color == ColorMode::Linear {
-        return Err(Error::InvalidOption);
-    }
-    let options = Options { color: ColorMode::Stored, ..options.clone() };
-    let max = ((1u32 << from.depth) - 1) as f32;
-    let (mut src, mut dst) = (src, dst);
-    for i in 0..3 {
-        let (Some((sw, sh)), Some((dw, dh))) = (from.plane_size(i), to.plane_size(i)) else {
-            break;
+        let options = Options { color: ColorMode::Stored, ..options.clone() };
+        let max = ((1u32 << from.depth) - 1) as f32;
+        let plan = |index: usize| -> Result<Option<Plan>, Error> {
+            let (Some(source), Some(size)) = (from.plane_size(index), to.plane_size(index)) else {
+                return Ok(None);
+            };
+            // A chroma sample on the first of its two luma samples sits 1/4 chroma sample
+            // before their middle. Keep it there at the new scale.
+            let shift = |sited: bool, luma: usize, from: usize, to: usize| {
+                if sited && index > 0 && luma != from {
+                    0.25 * (1.0 - from as f64 / to as f64)
+                } else {
+                    0.0
+                }
+            };
+            let shift = (
+                shift(siting != Siting::Center, from.width, source.0, size.0),
+                shift(siting == Siting::TopLeft, from.height, source.1, size.1),
+            );
+            Plan::new((source, size), 1, shift, max, &options).map(Some)
         };
-        let half = |sited: bool, luma: usize, from: usize, to: usize| {
-            // A sample on the first of its two luma samples sits 1/4 chroma sample before
-            // their middle. Keep it there at the new scale.
-            if sited && i > 0 && luma != from {
-                0.25 * (1.0 - from as f64 / to as f64)
+        Ok(FrameResizer {
+            from,
+            to,
+            lengths,
+            luma: plan(0)?.ok_or(Error::InvalidSize)?,
+            chroma: plan(1)?,
+            buffers: Buffers::default(),
+            deep: Default::default(),
+        })
+    }
+
+    /// The layout of the results.
+    pub fn output_format(&self) -> FrameFormat {
+        self.to
+    }
+
+    /// Resizes one frame. `src` and `dst` hold the planes one after the other, without space
+    /// between rows, and must have exactly [`FrameFormat::frame_len`] bytes.
+    pub fn resize(&mut self, mut src: &[u8], mut dst: &mut [u8]) -> Result<(), Error> {
+        for (needed, got) in [(self.lengths.0, src.len()), (self.lengths.1, dst.len())] {
+            if got != needed {
+                return Err(Error::BufferTooSmall { needed, got });
+            }
+        }
+        let bytes = if self.from.depth > 8 { 2 } else { 1 };
+        for index in 0..3 {
+            let sizes = (self.from.plane_size(index), self.to.plane_size(index));
+            let (Some((sw, sh)), Some((dw, dh))) = sizes else { break };
+            let plan = if index == 0 { Some(&self.luma) } else { self.chroma.as_ref() };
+            let Some(plan) = plan else { break };
+            let (plane, out);
+            (plane, src) = src.split_at(sw * sh * bytes);
+            (out, dst) = dst.split_at_mut(dw * dh * bytes);
+            if bytes == 2 {
+                let (samples, result) = &mut self.deep;
+                samples.clear();
+                samples.extend(plane.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])));
+                result.resize(dw * dh, 0);
+                let image = ImageRef::new(samples.as_slice(), sw, sh, 1)?;
+                plan.run(image, &mut result[..dw * dh], dw, &mut self.buffers);
+                for (o, v) in out.chunks_exact_mut(2).zip(&*result) {
+                    o.copy_from_slice(&v.to_le_bytes());
+                }
             } else {
-                0.0
+                plan.run(ImageRef::new(plane, sw, sh, 1)?, out, dw, &mut self.buffers);
             }
-        };
-        let shift = (
-            half(siting != Siting::Center, from.width, sw, dw),
-            half(siting == Siting::TopLeft, from.height, sh, dh),
-        );
-        let bytes = if from.depth > 8 { 2 } else { 1 };
-        let (plane, rest) = src.split_at(sw * sh * bytes);
-        let (out, out_rest) = std::mem::take(&mut dst).split_at_mut(dw * dh * bytes);
-        (src, dst) = (rest, out_rest);
-        if from.depth > 8 {
-            let samples: Vec<u16> =
-                plane.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
-            let mut result = vec![0u16; dw * dh];
-            let image = ImageRef::new(&samples, sw, sh, 1)?;
-            resize_plane(image, &mut result, (dw, dh, dw), shift, max, &options)?;
-            for (o, v) in out.chunks_exact_mut(2).zip(&result) {
-                o.copy_from_slice(&v.to_le_bytes());
-            }
-        } else {
-            let image = ImageRef::new(plane, sw, sh, 1)?;
-            resize_plane(image, out, (dw, dh, dw), shift, max, &options)?;
         }
+        Ok(())
     }
-    Ok(())
 }
 
 /// Header of a YUV4MPEG2 stream.

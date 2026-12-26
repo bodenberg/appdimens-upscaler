@@ -8,7 +8,7 @@ use std::io::{self, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use appdimens_upscaler::video::{resize_frame, FrameFormat, Y4mHeader};
+use appdimens_upscaler::video::{FrameResizer, Y4mHeader};
 use appdimens_upscaler::{fit, ColorMode, Filter, Fit, Options, Placement};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
@@ -194,16 +194,16 @@ fn y4m(size: &SizeArgs, resample: &ResampleArgs) -> Result<()> {
     let mut input = BufReader::with_capacity(1 << 20, io::stdin().lock());
     let mut output = BufWriter::with_capacity(1 << 20, io::stdout().lock());
     let source = Y4mHeader::read(&mut input).map_err(text)?;
-    let (width, height) = size.place((source.format.width, source.format.height))?.size;
-    let mut target = source.clone();
-    target.format = FrameFormat { width, height, ..source.format };
-    let mut to = vec![0; target.format.frame_len().map_err(|e| e.to_string())?];
+    let size = size.place((source.format.width, source.format.height))?.size;
+    let show = |e: appdimens_upscaler::Error| e.to_string();
+    let siting = source.siting.unwrap_or_default();
+    let mut resizer = FrameResizer::new(source.format, size, siting, &options).map_err(show)?;
+    let target = Y4mHeader { format: resizer.output_format(), ..source.clone() };
+    let mut to = vec![0; target.format.frame_len().map_err(show)?];
     let mut from = Vec::new();
     target.write(&mut output).map_err(text)?;
     while source.read_frame(&mut input, &mut from).map_err(text)? {
-        let siting = source.siting.unwrap_or_default();
-        resize_frame(&from, source.format, &mut to, (width, height), siting, &options)
-            .map_err(|e| e.to_string())?;
+        resizer.resize(&from, &mut to).map_err(show)?;
         target.write_frame(&mut output, &to).map_err(text)?;
     }
     output.flush().map_err(text)

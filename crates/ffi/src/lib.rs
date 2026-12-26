@@ -3,7 +3,7 @@
 use std::ffi::{c_char, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use appdimens_upscaler::video::{resize_frame, Chroma, FrameFormat, Siting};
+use appdimens_upscaler::video::{Chroma, FrameFormat, FrameResizer, Siting};
 use appdimens_upscaler::{resize_into, ColorMode, Error, Filter, ImageRef, Options, Sample};
 
 const OK: i32 = 0;
@@ -206,24 +206,25 @@ pub extern "C" fn adu_frame_len(width: u32, height: u32, chroma: u32, depth: u32
 /// # Safety
 /// The pointers must follow the rules in the header.
 #[no_mangle]
-pub unsafe extern "C" fn adu_resize_frame(
-    src: *const u8,
-    src_len: usize,
+pub unsafe extern "C" fn adu_frame_resizer_new(
     src_width: u32,
     src_height: u32,
     chroma: u32,
     depth: u32,
     siting: u32,
-    dst: *mut u8,
-    dst_len: usize,
     dst_width: u32,
     dst_height: u32,
     options: *const AduOptions,
+    out: *mut *mut FrameResizer,
 ) -> i32 {
+    if out.is_null() || !out.is_aligned() {
+        return NULL;
+    }
+    // SAFETY: just checked, and valid by the caller's promise.
+    unsafe { out.write(std::ptr::null_mut()) };
     guard(|| {
         // SAFETY: promised by the caller.
-        let (src, dst, options) =
-            unsafe { (input(src, src_len)?, output(dst, dst_len)?, read_options(options)?) };
+        let options = unsafe { read_options(options)? };
         let siting = match siting {
             0 => Siting::Left,
             1 => Siting::Center,
@@ -232,8 +233,43 @@ pub unsafe extern "C" fn adu_resize_frame(
         };
         let from = frame_format(src_width, src_height, chroma, depth)?;
         let size = (dst_width as usize, dst_height as usize);
-        resize_frame(src, from, dst, size, siting, &options).map_err(|e| code(&e))
+        let resizer = FrameResizer::new(from, size, siting, &options).map_err(|e| code(&e))?;
+        // SAFETY: checked above.
+        unsafe { out.write(Box::into_raw(Box::new(resizer))) };
+        Ok(())
     })
+}
+
+/// See the header.
+///
+/// # Safety
+/// The pointers must follow the rules in the header.
+#[no_mangle]
+pub unsafe extern "C" fn adu_frame_resizer_run(
+    resizer: *mut FrameResizer,
+    src: *const u8,
+    src_len: usize,
+    dst: *mut u8,
+    dst_len: usize,
+) -> i32 {
+    guard(|| {
+        // SAFETY: promised by the caller.
+        let (resizer, src, dst) =
+            unsafe { (resizer.as_mut().ok_or(NULL)?, input(src, src_len)?, output(dst, dst_len)?) };
+        resizer.resize(src, dst).map_err(|e| code(&e))
+    })
+}
+
+/// See the header.
+///
+/// # Safety
+/// `resizer` must be null or come from `adu_frame_resizer_new`, and not be used again.
+#[no_mangle]
+pub unsafe extern "C" fn adu_frame_resizer_free(resizer: *mut FrameResizer) {
+    if !resizer.is_null() {
+        // SAFETY: it came from `Box::into_raw`.
+        drop(unsafe { Box::from_raw(resizer) });
+    }
 }
 
 /// See the header.

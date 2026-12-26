@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::sync_channel;
 
-use appdimens_upscaler::video::{resize_frame, FrameFormat, Siting, Y4mHeader};
+use appdimens_upscaler::video::{FrameResizer, Siting, Y4mHeader};
 use clap::{Args, ValueEnum};
 use serde_json::Value;
 
@@ -456,7 +456,9 @@ pub fn run(args: &VideoArgs) -> Result<()> {
         BufReader::with_capacity(1 << 20, decoder.0.stdout.take().ok_or("no pipe from FFmpeg")?);
     let from = Y4mHeader::read(&mut input).map_err(|e| format!("FFmpeg decoder: {e}"))?;
     let mut to = from.clone();
-    to.format = FrameFormat { width: size.0, height: size.1, ..from.format };
+    let mut resizer =
+        FrameResizer::new(from.format, size, source.siting, &options).map_err(|e| e.to_string())?;
+    to.format = resizer.output_format();
     to.siting = Some(source.siting);
     to.full_range = source.full_range;
     let frame_len = to.format.frame_len().map_err(|e| e.to_string())?;
@@ -494,8 +496,7 @@ pub fn run(args: &VideoArgs) -> Result<()> {
         let mut result = Ok(());
         for frame in read_rx {
             let mut out = free_rx.try_recv().unwrap_or_else(|_| vec![0; frame_len]);
-            let done = resize_frame(&frame, from.format, &mut out, size, source.siting, &options);
-            if let Err(e) = done {
+            if let Err(e) = resizer.resize(&frame, &mut out) {
                 result = Err(e.to_string());
                 break;
             }

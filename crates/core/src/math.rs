@@ -6,6 +6,18 @@
 
 use std::f64::consts::PI;
 
+/// Taylor coefficients of `sin(t) / t` in powers of `t * t`. The first one left out is
+/// below 1e-19 at the largest `t`, pi / 2.
+const SINE: [f64; 11] = {
+    let mut c = [1.0; 11];
+    let mut k = 1;
+    while k < c.len() {
+        c[k] = -c[k - 1] / ((2 * k) * (2 * k + 1)) as f64;
+        k += 1;
+    }
+    c
+};
+
 /// `sin(pi * x)`, exactly zero at every integer.
 pub(crate) fn sin_pi(x: f64) -> f64 {
     let n = (x + 0.5).floor();
@@ -13,15 +25,7 @@ pub(crate) fn sin_pi(x: f64) -> f64 {
     let sign = if n.rem_euclid(2.0) == 0.0 { 1.0 } else { -1.0 };
     let t = r * PI;
     let t2 = t * t;
-    // Taylor series; the first dropped term is below 1e-19 at |t| = pi/2.
-    let mut term = t;
-    let mut sum = t;
-    let mut k = 1.0;
-    while k <= 10.0 {
-        term *= -t2 / ((2.0 * k) * (2.0 * k + 1.0));
-        sum += term;
-        k += 1.0;
-    }
+    let sum = t * SINE.iter().rev().fold(0.0, |acc, c| acc * t2 + c);
     sign * sum
 }
 

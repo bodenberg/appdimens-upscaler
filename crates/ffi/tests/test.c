@@ -38,7 +38,16 @@ int main(void) {
     size_t len = adu_frame_len(W, H, ADU_CHROMA_420, 8), len2 = adu_frame_len(W * 2, H * 2, ADU_CHROMA_420, 8);
     CHECK(len == W * H * 3 / 2 && len2 == W * H * 6);
     CHECK(adu_frame_len(W, H, 9, 8) == 0 && adu_frame_len(0, H, 1, 8) == 0 && adu_frame_len(W, H, 1, 300) == 0);
-    CHECK(adu_resize_frame(src, len, W, H, ADU_CHROMA_420, 8, ADU_SITING_LEFT, big, len2, W * 2, H * 2, NULL) == ADU_OK);
+    adu_frame_resizer *resizer = NULL;
+    CHECK(adu_frame_resizer_new(W, H, ADU_CHROMA_420, 8, ADU_SITING_LEFT, W * 2, H * 2, NULL, &resizer) == ADU_OK);
+    CHECK(resizer != NULL);
+    for (int i = 0; i < 3; i++) CHECK(adu_frame_resizer_run(resizer, src, len, big, len2) == ADU_OK);
+    CHECK(adu_frame_resizer_run(resizer, src, len - 1, big, len2) == ADU_ERROR_BUFFER);
+    CHECK(adu_frame_resizer_run(NULL, src, len, big, len2) == ADU_ERROR_NULL);
+    adu_frame_resizer_free(resizer);
+    adu_frame_resizer_free(NULL);
+    CHECK(adu_frame_resizer_new(0, H, 1, 8, 0, 9, 9, NULL, &resizer) == ADU_ERROR_SIZE && resizer == NULL);
+    CHECK(adu_frame_resizer_new(W, H, 1, 8, 7, 9, 9, NULL, &resizer) == ADU_ERROR_OPTION);
 
     /* Misuse returns codes. */
     CHECK(adu_resize_u8(NULL, 0, W, H, 0, 4, big, sizeof big, 9, 9, 0, NULL) == ADU_ERROR_NULL);
@@ -54,7 +63,6 @@ int main(void) {
     adu_options_init(&o);
     o.refine = 17;
     CHECK(adu_resize_u8(src, sizeof src, W, H, 0, 4, big, sizeof big, 9, 9, 0, &o) == ADU_ERROR_OPTION);
-    CHECK(adu_resize_frame(src, len - 1, W, H, 1, 8, 0, big, len2, W * 2, H * 2, NULL) == ADU_ERROR_BUFFER);
     CHECK(strlen(adu_error_message(ADU_ERROR_OPTION)) > 0 && strlen(adu_error_message(-5)) > 0);
     puts("C interface: ok");
     return 0;
