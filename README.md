@@ -32,13 +32,13 @@ Part of the [AppDimens family](https://github.com/bodenberg/appdimens).
 
 ## Install
 
-There are no published packages yet. With [Rust](https://rustup.rs) 1.89 or newer:
+With [Rust](https://rustup.rs) 1.89 or newer:
 
 ```sh
-cargo install --git https://github.com/bodenberg/appdimens-upscaler appdimens-upscaler-cli
+cargo install appdimens-upscaler-cli
 ```
 
-The library alone: `cargo add --git https://github.com/bodenberg/appdimens-upscaler appdimens-upscaler`.
+The library alone: `cargo add appdimens-upscaler`.
 
 For video, also install [FFmpeg](https://ffmpeg.org/download.html).
 

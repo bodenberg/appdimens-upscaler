@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (not published yet)
+## 0.1.0 — not published yet
 
 - Resizing of 8-bit, 16-bit and float images with 1 to 4 channels, with identical results on every platform.
 - Back-projection and halo control for enlargements; linear light for reductions.
