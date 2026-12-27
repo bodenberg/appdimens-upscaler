@@ -24,7 +24,7 @@ not on crates.io, because other crates cannot depend on a C library; it is built
 ## Release
 
 1. In a pull request, set the version in the `Cargo.toml` of the workspace and in the dependencies between the crates,
-   update `Cargo.lock` and `CHANGELOG.md`, and make `README.md` and `LLMS.txt` say how to install it from crates.io.
+   update `Cargo.lock` and `CHANGELOG.md`.
 2. Merge it with the CI green and create the tag `v<version>` on `main`.
 3. Start [publish](https://github.com/bodenberg/appdimens-upscaler/actions/workflows/publish.yml) on that tag. Without
    "publish" it packages and builds everything and sends nothing. With "publish" it also publishes.

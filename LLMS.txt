@@ -1,6 +1,6 @@
 # appdimens-upscaler
 
-> Upscaling, downscaling and compression of images and videos in Rust, without neural networks. Bit-identical results on every platform. Version 0.1.0, not published to registries yet; install from Git.
+> Upscaling, downscaling and compression of images and videos in Rust, without neural networks. Bit-identical results on every platform. Version 0.1.0, on crates.io: `cargo install appdimens-upscaler-cli`, or `cargo add appdimens-upscaler`.
 
 - [README](README.md): what is lossless, command line, Rust, C, quality and speed
 - [Publishing](PUBLISHING.md): how a release reaches crates.io
